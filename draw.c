@@ -134,7 +134,7 @@ static uint32_t line(Draw *d, const Text *r, const uint8_t *text, Placed *out, b
 // At rest a letter stands on a whole pixel, cut a quarter of a pixel to the right as often as it needs.
 static uint32_t quarter_of(float x) { return (uint32_t)((x - floorf(x)) * 4) & 3; }
 
-static uint32_t area_of(Cut c) { return (c.w + 2u) * (c.h + 4u); }
+static uint32_t area_of(Cut c) { return (c.w + 4u) * (c.h + 4u); }
 static Kept *find(Draw *d, uint64_t key) {
     uint32_t i = (uint32_t)key & (CUTS - 1);
     while (d->kept[i].key && d->kept[i].key != key) i = (i + 1) & (CUTS - 1);
@@ -178,18 +178,18 @@ static void send(Draw *d) {
 }
 // Whether a letter was drawn in this second or the one before.
 static bool of_late(const Draw *d, const Kept *k) { return k->used / SECOND + 1 >= d->frame / SECOND; }
-// Puts a letter's ink on the shelf in the band being filled: a clear pixel at its sides and two above and below, as it may be drawn between
-// pixels, or small. False if it has no room.
+// Puts a letter's ink on the shelf in the band being filled, two clear pixels all round it: a blur looks that far past a letter's edge, and old ink
+// may stand beyond. False if it has no room.
 static bool shelve(Draw *d, Kept *k, Cut c, const uint8_t *ink, uint32_t stride) {
-    if (d->shelf_x + c.w + 2 > SHEET) { send(d); d->shelf_x = d->sent_x = 0; d->shelf_y += d->shelf_h; d->shelf_h = 0; }
+    if (d->shelf_x + c.w + 4 > SHEET) { send(d); d->shelf_x = d->sent_x = 0; d->shelf_y += d->shelf_h; d->shelf_h = 0; }
     if (d->shelf_y + c.h + 4 > (d->here + 1) * BAND_H) return false;
-    k->x = (uint16_t)(d->shelf_x + 1); k->y = (uint16_t)(d->shelf_y + 2);
+    k->x = (uint16_t)(d->shelf_x + 2); k->y = (uint16_t)(d->shelf_y + 2);
     uint8_t *to = d->sheet + d->shelf_y * SHEET + d->shelf_x;
     for (uint32_t y = 0; y < c.h + 4u; y++, to += SHEET) {
-        if (y < 2 || y >= c.h + 2u) { memset(to, 0, c.w + 2); continue; }
-        to[0] = to[c.w + 1] = 0; memcpy(to + 1, ink + (y - 2) * stride, c.w);
+        memset(to, 0, c.w + 4);
+        if (y >= 2 && y < c.h + 2u) memcpy(to + 2, ink + (y - 2) * stride, c.w);
     }
-    d->shelf_x += c.w + 2; if (c.h + 4u > d->shelf_h) d->shelf_h = c.h + 4;
+    d->shelf_x += c.w + 4; if (c.h + 4u > d->shelf_h) d->shelf_h = c.h + 4;
     k->cut = c; k->state = THERE;
     Band *b = &d->bands[d->here];
     if (of_late(d, k)) b->lately[d->frame / SECOND & 1] += area_of(c);

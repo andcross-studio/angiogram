@@ -20,6 +20,9 @@ jobs:
           sed -n '/^## Try it/,/^```$/p' README.md | sed -n '/^```sh$/,/^```$/p' | grep -v '^```' | grep -v '^git clone' > "$RUNNER_TEMP/steps.sh"
           set -ex
           . "$RUNNER_TEMP/steps.sh"
+      - name: The hard test
+        timeout-minutes: 8
+        run: WGPU=$PWD/wgpu CC=clang-19 linux/abuse.sh /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
       - name: Is it what the README says?
         run: |
           sudo apt-get install -y -qq imagemagick

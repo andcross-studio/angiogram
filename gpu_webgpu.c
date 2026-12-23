@@ -23,7 +23,7 @@ struct Gpu {
     WGPUBindGroupLayout groups[2]; WGPURenderPipeline pipes[PIPES];
     WGPUBuffer frames, blurs, buffers[KINDS];
     WGPUSampler linear; WGPUBindGroup screen, strip;             // group 0 for each scale
-    WGPUTexture target, sheet, strips[STRIPS]; WGPUTextureView target_view, sheet_view, strip_draw, strip_views[STRIPS];
+    WGPUTexture target, sheet, strips[STRIPS], page_read, edge_read; WGPUTextureView target_view, sheet_view, strip_draw, strip_views[STRIPS];
     WGPUBindGroup sheet_group, soft_group, strip_groups[4]; uint32_t strip_w, strip_h;
     struct { uint32_t id; WGPUTexture tex; WGPUBindGroup group; } pictures[MOST_PICTURES]; uint32_t pictures_n;
 };
@@ -46,9 +46,9 @@ static void on_error(WGPUDevice const *v, WGPUErrorType t, WGPUStringView m, voi
     fprintf(stderr, "gpu: error %d: %.*s\n", (int)t, (int)m.length, m.data);
 }
 
-static WGPUTexture texture(Gpu *d, uint32_t w, uint32_t h, WGPUTextureFormat f, WGPUTextureUsage usage, const WGPUTextureFormat *also) {
+static WGPUTexture texture(Gpu *d, uint32_t w, uint32_t h, WGPUTextureFormat f, WGPUTextureUsage usage) {
     return wgpuDeviceCreateTexture(d->device, &(WGPUTextureDescriptor){ .usage = usage, .dimension = WGPUTextureDimension_2D, .size = { w, h, 1 },
-        .format = f, .mipLevelCount = 1, .sampleCount = 1, .viewFormatCount = also ? 1 : 0, .viewFormats = also });
+        .format = f, .mipLevelCount = 1, .sampleCount = 1 });
 }
 static WGPUTextureView view(WGPUTexture t, WGPUTextureFormat f) {
     WGPUTextureViewDescriptor vd = WGPU_TEXTURE_VIEW_DESCRIPTOR_INIT;
@@ -144,7 +144,7 @@ Gpu *gpu_open(void *surface, const size_t stride[KINDS]) {
     d->linear = wgpuDeviceCreateSampler(d->device, &(WGPUSamplerDescriptor){ .addressModeU = WGPUAddressMode_ClampToEdge, .addressModeV = WGPUAddressMode_ClampToEdge,
         .addressModeW = WGPUAddressMode_ClampToEdge, .magFilter = WGPUFilterMode_Linear, .minFilter = WGPUFilterMode_Linear, .mipmapFilter = WGPUMipmapFilterMode_Nearest, .lodMaxClamp = 32, .maxAnisotropy = 1 });
     ensure(d, (const uint32_t[KINDS]){ 0 });
-    d->sheet = texture(d, SHEET, SHEET_H, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, NULL);
+    d->sheet = texture(d, SHEET, SHEET_H, WGPUTextureFormat_R8Unorm, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst);
     d->sheet_view = view(d->sheet, WGPUTextureFormat_R8Unorm);
     d->sheet_group = reads(d, d->sheet_view, d->sheet_view, d->sheet_view, 0);
     return d;
@@ -161,13 +161,14 @@ void gpu_resize(Gpu *d, uint32_t w, uint32_t h) {
             .usage = WGPUTextureUsage_RenderAttachment, .width = w, .height = h, .alphaMode = WGPUCompositeAlphaMode_Opaque, .presentMode = WGPUPresentMode_Fifo });
         return;
     }
-    d->target = texture(d, w, h, LIT, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc, NULL);
+    d->target = texture(d, w, h, LIT, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc);
     d->target_view = view(d->target, LIT);
 }
 static void drop_strip(Gpu *d) {
     if (!d->strip_draw) return;
     for (int i = 0; i < STRIPS; i++) { wgpuTextureViewRelease(d->strip_views[i]); wgpuTextureRelease(d->strips[i]); }
     for (int i = 0; i < 4; i++) wgpuBindGroupRelease(d->strip_groups[i]);
+    wgpuTextureRelease(d->page_read); wgpuTextureRelease(d->edge_read);
     wgpuTextureViewRelease(d->strip_draw); wgpuBindGroupRelease(d->soft_group);
     d->strip_draw = NULL;
 }
@@ -187,7 +188,7 @@ bool gpu_picture(Gpu *d, uint32_t id, const uint8_t *rgba, uint32_t w, uint32_t 
     while (i < d->pictures_n && d->pictures[i].id != id) i++;
     if (i == MOST_PICTURES) return false;
     if (i < d->pictures_n) { wgpuBindGroupRelease(d->pictures[i].group); wgpuTextureRelease(d->pictures[i].tex); } else d->pictures_n++;
-    WGPUTexture t = texture(d, w, h, WGPUTextureFormat_RGBA8UnormSrgb, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst, NULL);
+    WGPUTexture t = texture(d, w, h, WGPUTextureFormat_RGBA8UnormSrgb, WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst);
     wgpuQueueWriteTexture(d->queue, &(WGPUTexelCopyTextureInfo){ .texture = t, .aspect = WGPUTextureAspect_All }, rgba, (size_t)w * h * 4,
         &(WGPUTexelCopyBufferLayout){ .bytesPerRow = w * 4, .rowsPerImage = h }, &(WGPUExtent3D){ w, h, 1 });
     WGPUTextureView v = view(t, WGPUTextureFormat_RGBA8UnormSrgb);
@@ -235,16 +236,24 @@ static void make_strip(Gpu *d, uint32_t w, uint32_t h) {
     drop_strip(d);
     for (int i = 0; i < STRIPS; i++) {
         const uint32_t by = i == S_SMALL || i == S_HAZE ? 8 : 1;
-        // the page is drawn as light and worked on as encoded; the finished edge the other way about
-        d->strips[i] = texture(d, (w + by - 1) / by, h / by, i == S_PAGE ? LIT : PLAIN, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding, i == S_PAGE ? &PLAIN : &LIT);
-        d->strip_views[i] = view(d->strips[i], PLAIN);
+        const bool copied = i == S_PAGE || i == S_EDGE;
+        d->strips[i] = texture(d, (w + by - 1) / by, h / by, i == S_PAGE ? LIT : PLAIN, WGPUTextureUsage_RenderAttachment | (copied ? WGPUTextureUsage_CopySrc : WGPUTextureUsage_TextureBinding));
+        if (i != S_PAGE) d->strip_views[i] = view(d->strips[i], PLAIN);
     }
-    d->strip_draw = view(d->strips[S_PAGE], LIT);
-    WGPUTextureView *v = d->strip_views, edge = view(d->strips[S_EDGE], LIT);
+    // The page is drawn as light and worked on as encoded; the finished edge the other way about. A GPU need not let one texture be read as both, but
+    // any can copy the one into the other, bit for bit.
+    d->page_read = texture(d, w, h, PLAIN, WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding);
+    d->edge_read = texture(d, w, h, LIT, WGPUTextureUsage_CopyDst | WGPUTextureUsage_TextureBinding);
+    d->strip_draw = view(d->strips[S_PAGE], LIT); d->strip_views[S_PAGE] = view(d->page_read, PLAIN);
+    WGPUTextureView *v = d->strip_views, edge = view(d->edge_read, LIT);
     for (uint32_t i = 0; i < 4; i++) d->strip_groups[i] = reads(d, v[BLUR_READS[i][0]], v[BLUR_READS[i][1]], v[BLUR_READS[i][1]], i);
     d->soft_group = reads(d, v[S_NEAR], v[S_HAZE], edge, 0);
     wgpuTextureViewRelease(edge);
     d->strip_w = w; d->strip_h = h;
+}
+static void copy(Gpu *d, WGPUCommandEncoder e, WGPUTexture from, WGPUTexture to) {
+    wgpuCommandEncoderCopyTextureToTexture(e, &(WGPUTexelCopyTextureInfo){ .texture = from, .aspect = WGPUTextureAspect_All }, &(WGPUTexelCopyTextureInfo){ .texture = to, .aspect = WGPUTextureAspect_All },
+        &(WGPUExtent3D){ d->strip_w, d->strip_h, 1 });
 }
 static void soften(Gpu *d, WGPUCommandEncoder e, const GpuFrame *f) {
     make_strip(d, f->strip_w, f->strip_h);
@@ -261,6 +270,7 @@ static void soften(Gpu *d, WGPUCommandEncoder e, const GpuFrame *f) {
             hazy |= a->hazy;
         }
         end(p);
+        copy(d, e, d->strips[S_PAGE], d->page_read);
         for (int i = hazy ? 0 : 2; i < 4; i++) {
             p = pass(e, d->strip_views[BLUR_WRITES[i]], i == 3 ? d->strip_views[S_EDGE] : NULL, f->ground, round);
             wgpuRenderPassEncoderSetPipeline(p, d->pipes[P_SMALL + i]);
@@ -269,6 +279,7 @@ static void soften(Gpu *d, WGPUCommandEncoder e, const GpuFrame *f) {
             for (uint32_t k = 0; k < f->edges_n; k++) if (f->edges[k].round == round) wgpuRenderPassEncoderDraw(p, 6, 1, 0, k);
             end(p);
         }
+        copy(d, e, d->strips[S_EDGE], d->edge_read);
     }
 }
 

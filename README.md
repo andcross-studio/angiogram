@@ -27,7 +27,7 @@ WGPU=$PWD/wgpu CC=clang-19 examples/build.sh
 ./hello /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf hello.png
 ```
 
-That draws the picture above, and needs no GPU: Mesa draws in software where there is none. (Enough for this example, but [not for soft edges](#what-it-doesnt-do-yet).)
+That draws the picture above, and needs no GPU: Mesa draws in software where there is none.
 
 On a Mac with Apple silicon, Xcode 16.3 or later and Rust, it draws the same shapes through Metal:
 
@@ -54,6 +54,17 @@ draw_read(d, pixels);
 - **Text,** one line at a time: left, middle or right, with extra spacing or a width to fill. FreeType and HarfBuzz cut and shape it on Linux, Core Text on Apple's systems.
 - **Soft edges:** a strip where what lies beneath blurs away.
 - **Letters can be made ready ahead,** on another thread (`draw_ahead`), so the frame that first shows them needn't.
+
+## Is it sound?
+
+`linux/abuse.sh` tries what an app would rarely do: a GPU lost, a sheet of letters overfull, a window resized every frame, other threads at work. After each, one page must come out as it did at first. Every change here has to pass it, on Mesa's
+software Vulkan:
+
+```sh
+WGPU=$PWD/wgpu CC=clang-19 linux/abuse.sh /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+```
+
+Don't hold one machine's picture against another's: GPUs round differently.
 
 ## The files
 
@@ -87,13 +98,10 @@ draw_read(d, pixels);
 - **It takes a lot of memory for a small program:** up to 32 MB for its sheet of letters, which can't be set, and some 200 MB in one test with a large font at hundreds of sizes.
 - **Things can be missing without a word:** letters too tall, a ninth soft edge, or more letters in one frame than the sheet holds.
 - The soft edges are written for Metal, but have only been seen on Linux.
-- **A faint trace of old ink can stand in a soft edge** once the sheet of letters has been refilled: up to 2 in 255 in our test. A fix is being tested.
 - `kind` 7, a pane of glass, and the weights of faces 0 to 8 were fitted to one app, and will go. Use faces from 16 up.
 - The names in `list.h` will change, and some fields hide what they mean.
 
 **What could hurt you**
-- **Soft edges end the program on some GPUs** (`kind` 6 and 7): those whose driver can't read one texture as two formats, which wgpu calls `VIEW_FORMATS`. Mesa's software Vulkan is one, and we don't know which others are. Everything else draws there. A fix is
-  written and being tested.
 - **Under wgpu-native, any mistake it finds in a frame's work ends the whole program,** with no error to catch.
 - **So does a GPU taken away at the wrong moment.** We watch for it up to the last moment, and a gap is left. Don't use this where unsaved work could be lost.
 - **It trusts whoever calls it.** A null list with a count, text that ends in the middle of a letter, or a picture smaller than you say makes it read past the end. Lists must come from your own code, never from a file or the network.
