@@ -1,5 +1,7 @@
 # Angiogram
 
+![Angiogram: a small UI renderer, made for the Blood programming language. One shader source draws the same shapes on Linux with Vulkan and on a Mac with Metal.](art/angiogram.png)
+
 A small renderer for user interfaces: a list of boxes, lines, pictures and text goes in; a frame comes out, from one shader source. It is made **for [Blood](https://blood-lang.org)**, and written in C, Objective-C and WGSL. (A working name; it may
 change.)
 
