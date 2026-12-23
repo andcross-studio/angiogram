@@ -1,0 +1,51 @@
+name: Tests
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # The README's own steps, on a machine without a GPU: Mesa draws in software.
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and draw, by the README's words
+        run: |
+          sudo apt-get update -qq
+          sed -n '/^## Try it/,/^```$/p' README.md | sed -n '/^```sh$/,/^```$/p' | grep -v '^```' | grep -v '^git clone' > "$RUNNER_TEMP/steps.sh"
+          set -ex
+          . "$RUNNER_TEMP/steps.sh"
+      - name: Is it what the README says?
+        run: |
+          sudo apt-get install -y -qq imagemagick
+          at() { convert hello.png -depth 8 -format "%[hex:p{$1}]" info: | cut -c1-6; }
+          identify hello.png
+          failed=0
+          is() { got=$(at "$1"); if [ "$got" = "$2" ]; then echo "ok: $3"; else echo "FAILED: $3: $got, not $2"; failed=1; fi; }
+          is 10,10 FFFFFF "white ground"
+          is 500,200 E23B24 "the red box"
+          is 41,41 FFFFFF "its corner is round"
+          is 500,300 111112 "the line"
+          n=$(convert hello.png -crop 480x80+80+80 -fuzz 5% -fill black +opaque white -fill white -opaque white -format '%[fx:int(mean*w*h)]' info:)
+          echo "white pixels where the words are: $n"; [ "$n" -gt 800 ] || { echo "FAILED: no words"; failed=1; }
+          exit $failed
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: hello, path: hello.png }
+  # The same shapes through Metal. Only for a release, or when asked: GitHub often has no Mac for hours.
+  mac:
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install --quiet libpng pkg-config
+      - run: bash examples/mac.sh
+      - run: build-mac/hello /System/Library/Fonts/Supplemental/Arial.ttf hello.png && file hello.png
+      - uses: actions/upload-artifact@v7
+        with: { name: hello-mac, path: hello.png }
