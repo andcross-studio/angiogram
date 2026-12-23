@@ -27,7 +27,7 @@ WGPU=$PWD/wgpu CC=clang-19 examples/build.sh
 ./hello /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf hello.png
 ```
 
-That draws the picture above, and needs no GPU: Mesa draws in software where there is none.
+That draws the picture above, and needs no GPU: Mesa draws in software where there is none. (Enough for this example, but [not for hard use](#what-it-doesnt-do-yet).)
 
 On a Mac with Apple silicon, Xcode 16.3 or later and Rust, it draws the same shapes through Metal:
 
@@ -91,7 +91,9 @@ draw_read(d, pixels);
 - The names in `list.h` will change, and some fields hide what they mean.
 
 **What could hurt you**
-- **If the GPU is taken away at the wrong moment, wgpu-native ends the whole program,** with no error to catch. We watch for it up to the last moment, and a gap is left. Don't use this where unsaved work could be lost.
+- **On Mesa's software Vulkan, a hard test of ours ends the program within three seconds.** The example runs there, but heavier drawing may not. We don't know the cause yet.
+- **Under wgpu-native, any mistake it finds in a frame's work ends the whole program,** with no error to catch.
+- **So does a GPU taken away at the wrong moment.** We watch for it up to the last moment, and a gap is left. Don't use this where unsaved work could be lost.
 - **It trusts whoever calls it.** A null list with a count, text that ends in the middle of a letter, or a picture smaller than you say makes it read past the end. Lists must come from your own code, never from a file or the network.
 - **Fonts go straight to FreeType and HarfBuzz.** Don't open fonts from people you don't trust.
 - **One thread draws.** Only `draw_measure` and `draw_ahead` may be called from others, and never after `draw_close`.
